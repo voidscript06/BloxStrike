@@ -1,0 +1,438 @@
+if typeof(getgenv) == "function" then
+    local prevUnload = getgenv().__CosmicUnload
+    if type(prevUnload) == "function" then
+        pcall(prevUnload)
+    end
+end
+
+--// Services
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local GuiService = game:GetService("GuiService")
+local Lighting = game:GetService("Lighting")
+local HttpService = game:GetService("HttpService")
+
+local LocalPlayer = Players.LocalPlayer
+
+--// Game Modules
+local function safeRequire(inst)
+    if not inst then return nil end
+    local ok, mod = pcall(require, inst)
+    if ok then return mod end
+    return nil
+end
+
+local Controllers = ReplicatedStorage:WaitForChild("Controllers", 10)
+local Components = ReplicatedStorage:WaitForChild("Components", 10)
+local Common = Components and Components:FindFirstChild("Common")
+local Shared = ReplicatedStorage:FindFirstChild("Shared")
+local Classes = ReplicatedStorage:FindFirstChild("Classes")
+
+local Participants = safeRequire(Common and Common:FindFirstChild("Participants"))
+local CharacterResolver = safeRequire(Common and Common:FindFirstChild("CharacterResolver"))
+local GetRayIgnore = safeRequire(Common and Common:FindFirstChild("GetRayIgnore"))
+local HordeProtocol = safeRequire(Common and Common:FindFirstChild("HordeProtocol"))
+local IsSurvivalMode = safeRequire(Common and Common:FindFirstChild("IsSurvivalMode"))
+local GetWeaponProperties = safeRequire(Common and Common:FindFirstChild("GetWeaponProperties"))
+local FlashEffect = safeRequire(Common and Common:FindFirstChild("VFXLibary") and Common.VFXLibary:FindFirstChild("FlashEffect"))
+local CreateVoxelSmoke = safeRequire(Common and Common:FindFirstChild("VFXLibary") and Common.VFXLibary:FindFirstChild("CreateVoxelSmoke"))
+
+local CameraController = safeRequire(Controllers and Controllers:FindFirstChild("CameraController"))
+local CharacterController = safeRequire(Controllers and Controllers:FindFirstChild("CharacterController"))
+local InventoryController = safeRequire(Controllers and Controllers:FindFirstChild("InventoryController"))
+local DataController = safeRequire(Controllers and Controllers:FindFirstChild("DataController"))
+local Database = ReplicatedStorage:FindFirstChild("Database")
+local GameState = safeRequire(Database and Database:FindFirstChild("Components") and Database.Components:FindFirstChild("GameState"))
+local StockLib = safeRequire(Database and Database:FindFirstChild("Components") and Database.Components:FindFirstChild("Libraries") and Database.Components.Libraries:FindFirstChild("Stock"))
+local GameRemotes = safeRequire(Database and Database:FindFirstChild("Security") and Database.Security:FindFirstChild("Remotes"))
+local InterfaceFolder = ReplicatedStorage:FindFirstChild("Interface")
+local RadarMod = safeRequire(
+    InterfaceFolder
+    and InterfaceFolder:FindFirstChild("Screens")
+    and InterfaceFolder.Screens:FindFirstChild("Gameplay")
+    and InterfaceFolder.Screens.Gameplay:FindFirstChild("Middle")
+    and InterfaceFolder.Screens.Gameplay.Middle:FindFirstChild("Radar")
+)
+
+local MovementV2 = ReplicatedStorage:FindFirstChild("MovementV2")
+local MV2Buttons = safeRequire(MovementV2 and MovementV2:FindFirstChild("Buttons"))
+
+local RaycastMod = safeRequire(Shared and Shared:FindFirstChild("Raycast"))
+local CharacterClass = safeRequire(Classes and Classes:FindFirstChild("Character"))
+local SoundClass = safeRequire(Classes and Classes:FindFirstChild("Sound"))
+local WeaponComponentMod = Classes and Classes:FindFirstChild("WeaponComponent")
+local ViewmodelClass = safeRequire(WeaponComponentMod and WeaponComponentMod:FindFirstChild("Classes") and WeaponComponentMod.Classes:FindFirstChild("Viewmodel"))
+local WeaponMod = Components and Components:FindFirstChild("Weapon")
+local BulletClass = safeRequire(WeaponMod and WeaponMod:FindFirstChild("Classes") and WeaponMod.Classes:FindFirstChild("Bullet"))
+
+--// State & Configuration
+local State = {
+    Unloaded = false,
+    HooksActive = true,
+    MenuOpen = true,
+
+    -- ESP
+    ESPEnabled = false,
+    ESPTeamCheck = true,
+    ESPShowTeammates = false,
+    ESPShowPVS = false,
+    ESPSoundEnabled = true,
+    ESPSoundTeamCheck = true,
+    ESPSoundDuration = 1.6,
+    ESPFOWSpawn = false,
+    ESPZombies = false,
+    ESPBox = true,
+    ESPBoxStyle = "Corner",
+    ESPName = true,
+    ESPHealth = true,
+    ESPDistance = true,
+    ESPWeapon = true,
+    ESPHeadDot = false,
+    ESPTracers = false,
+    ESPTracerOrigin = "Bottom",
+    ESPSkeleton = false,
+    ESPOffscreenArrows = false,
+    ESPArrowRadius = 190,
+    ESPArrowSize = 14,
+    RadarReveal = false,
+    ESPWallbangInfo = false,
+    ESPMaxDistance = 750,
+    ESPEnemyColor = Color3.fromRGB(255, 75, 75),
+    ESPVisibleColor = Color3.fromRGB(115, 255, 115),
+    ESPWallbangColor = Color3.fromRGB(255, 200, 60),
+    ESPSoundColor = Color3.fromRGB(255, 210, 85),
+    ESPTeammateColor = Color3.fromRGB(85, 175, 255),
+    ESPZombieColor = Color3.fromRGB(255, 170, 50),
+    ESPVisibleOverride = false,
+
+    -- Aimbot
+    AimbotEnabled = false,
+    AimbotMethod = "Camera CFrame",
+    AimbotKeyMode = "Hold Right Click",
+    AimbotKey = Enum.KeyCode.E,
+    AimbotTargetPart = "Head",
+    AimbotTeamCheck = true,
+    AimbotVisibleCheck = true,
+    AimbotMultiPoint = true,
+    AimbotBodyFallback = true,
+    AimbotWallbang = false,
+    AimbotWallbangMode = "Any Damage",
+    AimbotTargetZombies = false,
+    AimbotFOV = 160,
+    AimbotShowFOV = true,
+    AimbotFOVColor = Color3.fromRGB(255, 255, 255),
+    AimbotSmoothness = 6,
+    AimbotPrediction = false,
+    AimbotPredictionScale = 0.06,
+
+    -- Silent Aim
+    SilentAimEnabled = false,
+    SilentAimTargetPart = "Head",
+    SilentAimTeamCheck = true,
+    SilentAimVisibleCheck = true,
+    SilentAimMultiPoint = true,
+    SilentAimBodyFallback = true,
+    SilentAimWallbang = false,
+    SilentAimWallbangMode = "Any Damage",
+    SilentAimTargetZombies = false,
+    SilentAimFOV = 140,
+    SilentAimShowFOV = false,
+    SilentAimFOVColor = Color3.fromRGB(255, 110, 220),
+    SilentAimHitchance = 100,
+
+    -- Weapon Mods
+    NoRecoil = false,
+    NoSpread = false,
+    NoJumpSpread = false,
+    NoMoveSpread = false,
+    NoFlash = false,
+    NoSmoke = false,
+    TriggerbotEnabled = false,
+    TriggerWithSilent = false,
+    TriggerbotKeyMode = "Always On",
+    TriggerbotKey = Enum.KeyCode.X,
+    TriggerbotDelayMs = 35,
+    TriggerbotTeamCheck = true,
+    TriggerbotWallbang = false,
+    TriggerbotWallbangMode = "Lethal Only",
+    TriggerbotZombies = false,
+
+    -- Movement
+    BhopEnabled = false,
+    AutoStrafeEnabled = false,
+    FastStopEnabled = false,
+    EdgeJumpEnabled = false,
+    AutoSprintEnabled = false,
+    CrouchJumpAssist = false,
+
+    -- Visuals
+    FOVEnabled = false,
+    CustomFOV = 90,
+    KeepScopeFOV = true,
+    ThirdPersonEnabled = false,
+    ThirdPersonDistance = 8,
+    ThirdPersonKey = Enum.KeyCode.V,
+
+    SkyColorEnabled = false,
+    SkyColor = Color3.fromRGB(115, 175, 255),
+    AmbientEnabled = false,
+    AmbientColor = Color3.fromRGB(165, 145, 235),
+    FogEnabled = false,
+    FogColor = Color3.fromRGB(185, 200, 225),
+    FogEnd = 450,
+    NoFog = false,
+    TimeEnabled = false,
+    ClockTime = 14,
+    Fullbright = false,
+    TintEnabled = false,
+    TintColor = Color3.fromRGB(255, 235, 235),
+    Saturation = 0,
+
+    EnemyMatEnabled = false,
+    EnemyMaterial = "ForceField",
+    EnemyColor = Color3.fromRGB(255, 80, 80),
+    EnemyChamsEnabled = false,
+    EnemyChamsWall = true,
+    EnemyChamsFill = Color3.fromRGB(255, 65, 65),
+    EnemyChamsOutline = Color3.fromRGB(255, 255, 255),
+    EnemyChamsTransp = 0.45,
+
+    TeamMatEnabled = false,
+    TeamMaterial = "ForceField",
+    TeamColor = Color3.fromRGB(85, 175, 255),
+    TeamChamsEnabled = false,
+    TeamChamsWall = false,
+    TeamChamsFill = Color3.fromRGB(70, 165, 255),
+    TeamChamsOutline = Color3.fromRGB(255, 255, 255),
+    TeamChamsTransp = 0.5,
+
+    LocalMatEnabled = false,
+    LocalMaterial = "ForceField",
+    LocalColor = Color3.fromRGB(170, 120, 255),
+    LocalChamsEnabled = false,
+    LocalChamsFill = Color3.fromRGB(170, 120, 255),
+    LocalChamsOutline = Color3.fromRGB(255, 255, 255),
+    LocalChamsTransp = 0.45,
+
+    ViewmodelMatEnabled = false,
+    ViewmodelMaterial = "ForceField",
+    ViewmodelColor = Color3.fromRGB(130, 190, 255),
+    ViewmodelTransp = 0,
+
+    -- Skin Changer
+    SkinChangerEnabled = false,
+    SkinOwnWeaponsOnly = true,
+    SkinStatTrack = true,
+    SkinFloat = 0.001,
+    SelectedSkinWeapon = "AK-47",
+    SelectedSkinName = "Stock",
+    SelectedKnife = "Default",
+    SelectedKnifeSkin = "Vanilla",
+    SelectedGlove = "Default",
+    SelectedGloveSkin = "Taped",
+    SkinOverrides = {},
+
+    MenuCursorEnabled = true,
+}
+
+local Runtime = {
+    Connections = {},
+    HookOriginals = {},
+    ESPPools = {},
+    ArrowPool = {},
+    SoundEvents = {},
+    SoundDrawPool = {},
+    FOWSpawnDrawPool = {},
+    FOVCircleAim = nil,
+    FOVCircleSilent = nil,
+    WatermarkText = nil,
+    LastAirYawByChar = setmetatable({}, { __mode = "k" }),
+    AirStrafeFlip = 1,
+    LastTriggerShot = 0,
+    TriggerHoverSince = 0,
+    TriggerToggled = false,
+    Window = nil,
+    ScreenGui = nil,
+    LastSyncedMenuOpen = nil,
+    SavedMouseBehavior = nil,
+    SavedMouseIconEnabled = nil,
+    ModalCaptureButton = nil,
+    InjectedSkinsCount = 0,
+    LastPickupAt = 0,
+    ThirdPersonRayParams = nil,
+    VisualOrigLighting = nil,
+    VisualOrigSky = nil,
+    VisualOrigAtmos = nil,
+    VisualOrigCC = nil,
+    VisualLastSky = nil,
+    VisualLastAtmos = nil,
+    VisualLastCC = nil,
+    VisualCreatedAtmos = nil,
+    VisualCreatedCC = nil,
+    VisualBackupFolder = nil,
+    VisualPartBackups = {},
+    VisualSABackups = {},
+    VisualHighlights = {},
+    VisualAppliedModels = {},
+    LastVisualScanAt = 0,
+    NeedRestoreFirstPerson = false,
+    LastThirdPersonActive = false,
+    HiddenViewmodelParts = {},
+    CursorOuterRing = nil,
+    CursorInnerRing = nil,
+    CursorCenterOutline = nil,
+    CursorCenterDot = nil,
+    UIControls = {},
+    AimKeybind = nil,
+    TriggerKeybind = nil,
+    ThirdPersonKeybind = nil,
+    MenuKeybind = nil,
+    ConfigName = "default",
+    SelectedConfig = "default",
+    LastMenuKeyStr = "RightShift",
+}
+
+local function addConnection(conn)
+    table.insert(Runtime.Connections, conn)
+    return conn
+end
+
+--// FLUENT UI INITIALIZATION
+local Fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
+
+local Window = Fluent:CreateWindow({
+    Title = "Cosmic Script / Counter Blox",
+    SubTitle = "BloxStrike",
+    TabWidth = 160,
+    Size = UDim2.fromOffset(580, 460),
+    Acrylic = true,
+    Theme = "Dark",
+    MinimizeKey = Enum.KeyCode.RightShift
+})
+
+local Tabs = {
+    ESP = Window:AddTab({ Title = "ESP", Icon = "eye" }),
+    Aimbot = Window:AddTab({ Title = "Aimbot", Icon = "crosshair" }),
+    SilentAim = Window:AddTab({ Title = "Silent Aim", Icon = "target" }),
+    Weapon = Window:AddTab({ Title = "Weapon", Icon = "shield" }),
+    Movement = Window:AddTab({ Title = "Movement", Icon = "activity" }),
+    Visuals = Window:AddTab({ Title = "Visuals", Icon = "sun" }),
+    Skins = Window:AddTab({ Title = "Skins", Icon = "shopping-bag" }),
+    Config = Window:AddTab({ Title = "Config", Icon = "settings" })
+}
+
+-- ESP TAB
+Tabs.ESP:AddToggle("ESPEnabled", { Title = "Master ESP", Default = State.ESPEnabled, Callback = function(v) State.ESPEnabled = v end })
+Tabs.ESP:AddToggle("ESPTeamCheck", { Title = "Team Check", Default = State.ESPTeamCheck, Callback = function(v) State.ESPTeamCheck = v end })
+Tabs.ESP:AddToggle("ESPShowTeammates", { Title = "Show Teammates", Default = State.ESPShowTeammates, Callback = function(v) State.ESPShowTeammates = v end })
+Tabs.ESP:AddToggle("ESPShowPVS", { Title = "Show PVS Culled", Default = State.ESPShowPVS, Callback = function(v) State.ESPShowPVS = v end })
+Tabs.ESP:AddToggle("ESPZombies", { Title = "Show Zombies", Default = State.ESPZombies, Callback = function(v) State.ESPZombies = v end })
+Tabs.ESP:AddToggle("ESPSoundEnabled", { Title = "Sound ESP", Default = State.ESPSoundEnabled, Callback = function(v) State.ESPSoundEnabled = v end })
+Tabs.ESP:AddToggle("ESPFOWSpawn", { Title = "FOW Spawn ESP", Default = State.ESPFOWSpawn, Callback = function(v) State.ESPFOWSpawn = v end })
+Tabs.ESP:AddSlider("ESPMaxDistance", { Title = "Max Distance", Min = 100, Max = 3000, Default = State.ESPMaxDistance, Rounding = 0, Callback = function(v) State.ESPMaxDistance = v end })
+Tabs.ESP:AddToggle("ESPBox", { Title = "Box ESP", Default = State.ESPBox, Callback = function(v) State.ESPBox = v end })
+Tabs.ESP:AddDropdown("ESPBoxStyle", { Title = "Box Style", Values = {"Corner", "Full"}, Default = State.ESPBoxStyle, Callback = function(v) State.ESPBoxStyle = v end })
+Tabs.ESP:AddToggle("ESPSkeleton", { Title = "Skeleton", Default = State.ESPSkeleton, Callback = function(v) State.ESPSkeleton = v end })
+Tabs.ESP:AddToggle("ESPTracers", { Title = "Tracers", Default = State.ESPTracers, Callback = function(v) State.ESPTracers = v end })
+Tabs.ESP:AddToggle("ESPHealth", { Title = "Health Bar", Default = State.ESPHealth, Callback = function(v) State.ESPHealth = v end })
+Tabs.ESP:AddToggle("ESPName", { Title = "Name", Default = State.ESPName, Callback = function(v) State.ESPName = v end })
+Tabs.ESP:AddToggle("ESPWeapon", { Title = "Weapon", Default = State.ESPWeapon, Callback = function(v) State.ESPWeapon = v end })
+Tabs.ESP:AddToggle("ESPDistance", { Title = "Distance", Default = State.ESPDistance, Callback = function(v) State.ESPDistance = v end })
+Tabs.ESP:AddToggle("ESPHeadDot", { Title = "Head Dot", Default = State.ESPHeadDot, Callback = function(v) State.ESPHeadDot = v end })
+Tabs.ESP:AddToggle("ESPOffscreenArrows", { Title = "Offscreen Arrows", Default = State.ESPOffscreenArrows, Callback = function(v) State.ESPOffscreenArrows = v end })
+Tabs.ESP:AddToggle("ESPWallbangInfo", { Title = "Wallbang Info", Default = State.ESPWallbangInfo, Callback = function(v) State.ESPWallbangInfo = v end })
+Tabs.ESP:AddToggle("RadarReveal", { Title = "Radar Reveal", Default = State.RadarReveal, Callback = function(v) State.RadarReveal = v end })
+
+-- AIMBOT TAB
+Tabs.Aimbot:AddToggle("AimbotEnabled", { Title = "Aimbot", Default = State.AimbotEnabled, Callback = function(v) State.AimbotEnabled = v end })
+Tabs.Aimbot:AddDropdown("AimbotMethod", { Title = "Method", Values = {"Camera CFrame", "Mouse (mousemoverel)"}, Default = State.AimbotMethod, Callback = function(v) State.AimbotMethod = v end })
+Tabs.Aimbot:AddDropdown("AimbotKeyMode", { Title = "Activation", Values = {"Hold Right Click", "Hold Left Click", "Custom Key", "Always On"}, Default = State.AimbotKeyMode, Callback = function(v) State.AimbotKeyMode = v end })
+Tabs.Aimbot:AddDropdown("AimbotTargetPart", { Title = "Target Bone", Values = {"Head", "UpperTorso", "HumanoidRootPart", "Closest"}, Default = State.AimbotTargetPart, Callback = function(v) State.AimbotTargetPart = v end })
+Tabs.Aimbot:AddSlider("AimbotFOV", { Title = "FOV", Min = 10, Max = 500, Default = State.AimbotFOV, Rounding = 0, Callback = function(v) State.AimbotFOV = v end })
+Tabs.Aimbot:AddSlider("AimbotSmoothness", { Title = "Smoothness", Min = 1, Max = 20, Default = State.AimbotSmoothness, Rounding = 0, Callback = function(v) State.AimbotSmoothness = v end })
+Tabs.Aimbot:AddToggle("AimbotVisibleCheck", { Title = "Visible Check", Default = State.AimbotVisibleCheck, Callback = function(v) State.AimbotVisibleCheck = v end })
+Tabs.Aimbot:AddToggle("AimbotWallbang", { Title = "Wallbang", Default = State.AimbotWallbang, Callback = function(v) State.AimbotWallbang = v end })
+Tabs.Aimbot:AddToggle("AimbotPrediction", { Title = "Prediction", Default = State.AimbotPrediction, Callback = function(v) State.AimbotPrediction = v end })
+Tabs.Aimbot:AddToggle("AimbotTargetZombies", { Title = "Target Zombies", Default = State.AimbotTargetZombies, Callback = function(v) State.AimbotTargetZombies = v end })
+
+-- SILENT AIM TAB
+Tabs.SilentAim:AddToggle("SilentAimEnabled", { Title = "Silent Aim", Default = State.SilentAimEnabled, Callback = function(v) State.SilentAimEnabled = v end })
+Tabs.SilentAim:AddDropdown("SilentAimTargetPart", { Title = "Target Bone", Values = {"Head", "UpperTorso", "HumanoidRootPart", "Closest"}, Default = State.SilentAimTargetPart, Callback = function(v) State.SilentAimTargetPart = v end })
+Tabs.SilentAim:AddSlider("SilentAimFOV", { Title = "FOV", Min = 10, Max = 500, Default = State.SilentAimFOV, Rounding = 0, Callback = function(v) State.SilentAimFOV = v end })
+Tabs.SilentAim:AddSlider("SilentAimHitchance", { Title = "Hitchance %", Min = 1, Max = 100, Default = State.SilentAimHitchance, Rounding = 0, Callback = function(v) State.SilentAimHitchance = v end })
+Tabs.SilentAim:AddToggle("SilentAimVisibleCheck", { Title = "Visible Check", Default = State.SilentAimVisibleCheck, Callback = function(v) State.SilentAimVisibleCheck = v end })
+Tabs.SilentAim:AddToggle("SilentAimWallbang", { Title = "Wallbang", Default = State.SilentAimWallbang, Callback = function(v) State.SilentAimWallbang = v end })
+Tabs.SilentAim:AddToggle("SilentAimTargetZombies", { Title = "Target Zombies", Default = State.SilentAimTargetZombies, Callback = function(v) State.SilentAimTargetZombies = v end })
+
+-- WEAPON TAB
+Tabs.Weapon:AddToggle("NoRecoil", { Title = "No Recoil", Default = State.NoRecoil, Callback = function(v) State.NoRecoil = v end })
+Tabs.Weapon:AddToggle("NoSpread", { Title = "No Spread", Default = State.NoSpread, Callback = function(v) State.NoSpread = v end })
+Tabs.Weapon:AddToggle("NoJumpSpread", { Title = "No Jump Spread", Default = State.NoJumpSpread, Callback = function(v) State.NoJumpSpread = v end })
+Tabs.Weapon:AddToggle("NoMoveSpread", { Title = "No Move Spread", Default = State.NoMoveSpread, Callback = function(v) State.NoMoveSpread = v end })
+Tabs.Weapon:AddToggle("NoFlash", { Title = "No Flash", Default = State.NoFlash, Callback = function(v) State.NoFlash = v end })
+Tabs.Weapon:AddToggle("NoSmoke", { Title = "No Smoke", Default = State.NoSmoke, Callback = function(v) State.NoSmoke = v end })
+Tabs.Weapon:AddToggle("TriggerbotEnabled", { Title = "Triggerbot", Default = State.TriggerbotEnabled, Callback = function(v) State.TriggerbotEnabled = v end })
+Tabs.Weapon:AddDropdown("TriggerbotKeyMode", { Title = "Trigger Mode", Values = {"Always On", "Hold Key", "Toggle Key", "Hold Right Click"}, Default = State.TriggerbotKeyMode, Callback = function(v) State.TriggerbotKeyMode = v end })
+Tabs.Weapon:AddSlider("TriggerbotDelayMs", { Title = "Trigger Delay (ms)", Min = 0, Max = 500, Default = State.TriggerbotDelayMs, Rounding = 0, Callback = function(v) State.TriggerbotDelayMs = v end })
+Tabs.Weapon:AddToggle("TriggerbotTeamCheck", { Title = "Trigger Team Check", Default = State.TriggerbotTeamCheck, Callback = function(v) State.TriggerbotTeamCheck = v end })
+Tabs.Weapon:AddToggle("TriggerbotWallbang", { Title = "Trigger Wallbang", Default = State.TriggerbotWallbang, Callback = function(v) State.TriggerbotWallbang = v end })
+Tabs.Weapon:AddToggle("TriggerbotZombies", { Title = "Trigger Zombies", Default = State.TriggerbotZombies, Callback = function(v) State.TriggerbotZombies = v end })
+
+-- MOVEMENT TAB
+Tabs.Movement:AddToggle("BhopEnabled", { Title = "Bunny Hop", Default = State.BhopEnabled, Callback = function(v) State.BhopEnabled = v end })
+Tabs.Movement:AddToggle("AutoStrafeEnabled", { Title = "Auto Strafe", Default = State.AutoStrafeEnabled, Callback = function(v) State.AutoStrafeEnabled = v end })
+Tabs.Movement:AddToggle("FastStopEnabled", { Title = "Fast Stop", Default = State.FastStopEnabled, Callback = function(v) State.FastStopEnabled = v end })
+Tabs.Movement:AddToggle("EdgeJumpEnabled", { Title = "Edge Jump", Default = State.EdgeJumpEnabled, Callback = function(v) State.EdgeJumpEnabled = v end })
+Tabs.Movement:AddToggle("AutoSprintEnabled", { Title = "Auto Sprint", Default = State.AutoSprintEnabled, Callback = function(v) State.AutoSprintEnabled = v end })
+Tabs.Movement:AddToggle("CrouchJumpAssist", { Title = "Crouch Jump Assist", Default = State.CrouchJumpAssist, Callback = function(v) State.CrouchJumpAssist = v end })
+
+-- VISUALS TAB
+Tabs.Visuals:AddToggle("FOVEnabled", { Title = "Custom FOV", Default = State.FOVEnabled, Callback = function(v) State.FOVEnabled = v end })
+Tabs.Visuals:AddSlider("CustomFOV", { Title = "FOV Value", Min = 60, Max = 120, Default = State.CustomFOV, Rounding = 0, Callback = function(v) State.CustomFOV = v end })
+Tabs.Visuals:AddToggle("ThirdPersonEnabled", { Title = "Third Person", Default = State.ThirdPersonEnabled, Callback = function(v) State.ThirdPersonEnabled = v end })
+Tabs.Visuals:AddSlider("ThirdPersonDistance", { Title = "Third Person Distance", Min = 3, Max = 18, Default = State.ThirdPersonDistance, Rounding = 0, Callback = function(v) State.ThirdPersonDistance = v end })
+Tabs.Visuals:AddToggle("Fullbright", { Title = "Fullbright", Default = State.Fullbright, Callback = function(v) State.Fullbright = v end })
+Tabs.Visuals:AddToggle("NoFog", { Title = "No Fog", Default = State.NoFog, Callback = function(v) State.NoFog = v end })
+Tabs.Visuals:AddToggle("EnemyChamsEnabled", { Title = "Enemy Chams", Default = State.EnemyChamsEnabled, Callback = function(v) State.EnemyChamsEnabled = v end })
+Tabs.Visuals:AddToggle("EnemyMatEnabled", { Title = "Enemy Material", Default = State.EnemyMatEnabled, Callback = function(v) State.EnemyMatEnabled = v end })
+Tabs.Visuals:AddToggle("TeamChamsEnabled", { Title = "Team Chams", Default = State.TeamChamsEnabled, Callback = function(v) State.TeamChamsEnabled = v end })
+Tabs.Visuals:AddToggle("LocalChamsEnabled", { Title = "Local Chams", Default = State.LocalChamsEnabled, Callback = function(v) State.LocalChamsEnabled = v end })
+Tabs.Visuals:AddToggle("ViewmodelMatEnabled", { Title = "Viewmodel Material", Default = State.ViewmodelMatEnabled, Callback = function(v) State.ViewmodelMatEnabled = v end })
+
+-- SKINS TAB
+Tabs.Skins:AddToggle("SkinChangerEnabled", { Title = "Skin Changer", Default = State.SkinChangerEnabled, Callback = function(v) State.SkinChangerEnabled = v end })
+Tabs.Skins:AddToggle("SkinOwnWeaponsOnly", { Title = "Own Weapons Only", Default = State.SkinOwnWeaponsOnly, Callback = function(v) State.SkinOwnWeaponsOnly = v end })
+Tabs.Skins:AddToggle("SkinStatTrack", { Title = "StatTrak", Default = State.SkinStatTrack, Callback = function(v) State.SkinStatTrack = v end })
+Tabs.Skins:AddButton({ Title = "Unlock All Skins (Client)", Callback = function()
+    local added, err = unlockAllSkinsInInventory()
+    if added then
+        Fluent:Notify({ Title = "Cosmic", Content = "Injected " .. tostring(added) .. " skins to inventory.", Duration = 5 })
+    else
+        Fluent:Notify({ Title = "Cosmic", Content = "Failed: " .. tostring(err), Duration = 5 })
+    end
+end })
+
+-- CONFIG TAB
+Tabs.Config:AddButton({ Title = "Unload Script", Callback = function() 
+    if typeof(getgenv) == "function" and type(getgenv().__CosmicUnload) == "function" then 
+        getgenv().__CosmicUnload() 
+    end
+    Window:Destroy()
+end })
+
+Window:SelectTab(1)
+
+--// Utility Helpers
+local function isFiniteNumber(n)
+    return type(n) == "number" and n == n and math.abs(n) < math.huge
+end
+
+local function isFiniteVector3(v)
+    return typeof(v) == "Vector3"
+        and isFiniteNumber(v.X)
+        and isFiniteNumber(v.Y)
+        and isFiniteNumber(v.Z)
+end
